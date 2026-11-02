@@ -17,7 +17,8 @@ import { useRestoreScroll, useRouter } from './router'
 import { DEFAULT_RANKINGS, stockRoute, type RankingsRoute } from './routes'
 import { ShareAction } from './ShareAction'
 import { AdFreePass } from './AdFreePass'
-import { preloadDetailInterstitial, withDetailInterstitial } from './ads'
+import { useAdPromptSheet } from './AdPromptSheet'
+import { preloadDetailReward, withDetailAccess } from './ads'
 
 const BANNER_AFTER_INDEX = 4 // 5번째 행 아래
 
@@ -35,12 +36,14 @@ export function RankingsScreen({ route }: { route: RankingsRoute }) {
   const periodIdx = Math.max(0, PERIODS.findIndex((p) => p.value === period))
   const { status, rankings, asOf } = useRankings(market, period, cap, retryKey, order)
   useRestoreScroll(status === 'ok')
-  useEffect(preloadDetailInterstitial, [])
+  useEffect(preloadDetailReward, [])
+  const adSheet = useAdPromptSheet()
 
   const update = (patch: Partial<RankingsRoute>) => replace({ ...route, ...patch })
 
   return (
     <>
+      {adSheet}
       <TossHeader
         market={market}
         periodIdx={periodIdx}
@@ -78,7 +81,7 @@ export function RankingsScreen({ route }: { route: RankingsRoute }) {
           )}
           {rankings.map((item, i) => (
             <Fragment key={item.ticker}>
-              <RankingRow item={item} market={market} t={t} onClick={() => withDetailInterstitial(() => push(stockRoute(market, item.ticker)))} />
+              <RankingRow item={item} market={market} t={t} onClick={() => withDetailAccess(() => push(stockRoute(market, item.ticker)))} />
               {/* 광고는 한 화면에 한 개만. 목록 중간(5위 아래)에 두고, 이후 행이 더 있어 스크롤되는 경우에만 넣는다. */}
               {i === BANNER_AFTER_INDEX && rankings.length > BANNER_AFTER_INDEX + 1 && <TossBanner />}
             </Fragment>

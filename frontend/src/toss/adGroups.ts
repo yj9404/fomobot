@@ -8,13 +8,11 @@
  */
 const LIVE = {
   banner: 'ait.v2.live.d7d803200c524f97',
-  detailInterstitial: 'ait.v2.live.64b380ae405d417a',
   adFreeReward: 'ait.v2.live.86fdde923b364e94',
 }
 
 const TEST: typeof LIVE = {
   banner: 'ait-ad-test-banner-id',
-  detailInterstitial: 'ait-ad-test-interstitial-id',
   adFreeReward: 'ait-ad-test-rewarded-id',
 }
 
