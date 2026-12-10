@@ -157,7 +157,7 @@ def _render(snap: ShareSnapshot) -> bytes:
 
     # 하단
     draw.line((PAD, 556, WIDTH - PAD, 556), fill=BORDER, width=2)
-    footer = f"{snap.to_date.isoformat()} 종가 기준 · 배당 미반영 · fomobot.net"
+    footer = f"{snap.to_date.isoformat()} 종가 기준 · 배당 미반영 · fomobot.0jin.app"
     draw.text((PAD, 598), footer, font=FONT_FOOTER, fill=TEXT_DIM, anchor="ls")
 
     buf = BytesIO()

@@ -11,9 +11,9 @@ og/{버전}/{market}/{ticker}/{from}_{to}.png
 og/{버전}/{market}/{ticker}/{from}_{to}.json
 ```
 
-- `{버전}`: `frontend/worker/index.ts`의 `CACHE_VERSION` (현재 `v1`)
-- 한 종목의 모든 카드 = prefix `og/v1/{market}/{ticker}/`
-- prefix는 **반드시 `/`로 끝낸다.** `og/v1/kospi/00593`처럼 끝을 빼면 `005930`, `005935` 등 다른 종목까지 지워진다.
+- `{버전}`: `frontend/worker/index.ts`의 `CACHE_VERSION` (현재 `v2`)
+- 한 종목의 모든 카드 = prefix `og/v2/{market}/{ticker}/`
+- prefix는 **반드시 `/`로 끝낸다.** `og/v2/kospi/00593`처럼 끝을 빼면 `005930`, `005935` 등 다른 종목까지 지워진다.
 
 ## 언제, 어떤 순서로
 
@@ -63,7 +63,7 @@ og/{버전}/{market}/{ticker}/{from}_{to}.json
 
 ```bash
 ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
-PREFIX=og/v1/kospi/005930/
+PREFIX=og/v2/kospi/005930/
 
 # 1) 무엇이 지워질지 먼저 확인
 aws s3 ls "s3://fomobot-og/$PREFIX" --recursive --profile r2 --endpoint-url "$ENDPOINT"
@@ -81,7 +81,7 @@ aws s3 ls "s3://fomobot-og/$PREFIX" --recursive --profile r2 --endpoint-url "$EN
 예전 버전(`v0` 등)에 남은 같은 종목 카드까지 지우려면 버전 목록을 먼저 본다.
 
 ```bash
-aws s3 ls "s3://fomobot-og/og/" --profile r2 --endpoint-url "$ENDPOINT"   # PRE v1/ ...
+aws s3 ls "s3://fomobot-og/og/" --profile r2 --endpoint-url "$ENDPOINT"   # PRE v1/ v2/ ...
 ```
 
 예전 버전 키는 Worker가 더 이상 읽지 않으므로 서비스에는 영향이 없다. 저장 용량 정리 목적일 때만 지운다.
@@ -89,8 +89,8 @@ aws s3 ls "s3://fomobot-og/og/" --profile r2 --endpoint-url "$ENDPOINT"   # PRE 
 ## 단건 삭제 (키를 정확히 알 때)
 
 ```bash
-npx wrangler r2 object delete "fomobot-og/og/v1/kospi/005930/2025-10-15_2026-10-15.png" --remote
-npx wrangler r2 object delete "fomobot-og/og/v1/kospi/005930/2025-10-15_2026-10-15.json" --remote
+npx wrangler r2 object delete "fomobot-og/og/v2/kospi/005930/2025-10-15_2026-10-15.png" --remote
+npx wrangler r2 object delete "fomobot-og/og/v2/kospi/005930/2025-10-15_2026-10-15.json" --remote
 ```
 
 - `--remote`를 빼면 wrangler 4는 **로컬 개발용 R2**에서 지우고 끝난다.
@@ -109,5 +109,5 @@ R2를 지워도 아래 캐시는 남는다. 응답이 `Cache-Control: immutable,
 
 ```bash
 # 삭제 후 첫 요청은 MISS(플래그가 걸려 있으면 404)여야 한다
-curl -sI "https://fomobot.net/og/kospi/005930.png?from=2025-10-15&to=2026-10-15" | grep -i -E "^HTTP|x-og-cache"
+curl -sI "https://fomobot.0jin.app/og/kospi/005930.png?from=2025-10-15&to=2026-10-15" | grep -i -E "^HTTP|x-og-cache"
 ```

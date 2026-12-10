@@ -118,7 +118,7 @@ describe('shareText — 공유 시트·클립보드 문구', () => {
 
 describe('buildShareData — 플랫폼별 navigator.share 필드', () => {
   const text = 'HD현대, 30일 만에 30.5% 하락했어요.\n(2026-09-15 ~ 2026-10-15)'
-  const url = 'https://fomobot.net/s/kospi/267250?from=2026-09-15&to=2026-10-15'
+  const url = 'https://fomobot.0jin.app/s/kospi/267250?from=2026-09-15&to=2026-10-15'
 
   it('Windows: url 필드 없이 링크를 text 끝에 붙인다', () => {
     const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36'

@@ -31,7 +31,7 @@ interface Env {
 type Kind = 'png' | 'json'
 
 /** 카드 디자인 버전. 디자인(backend og_card.py)이나 JSON 스키마를 바꾸면 올린다. */
-const CACHE_VERSION = 'v1'
+const CACHE_VERSION = 'v2'
 const API_TIMEOUT_MS = 8000
 
 const IMMUTABLE = 'public, max-age=31536000, immutable'
