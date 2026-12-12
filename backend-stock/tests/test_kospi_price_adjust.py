@@ -643,3 +643,63 @@ def test_DB_최신일이_이미_KST_어제면_KRX_로그인_없이_끝난다(fak
     fetched.clear()
     assert collect_kospi.run_kospi_collection() == []
     assert fetched == []
+
+
+def _fake_pykrx_import(monkeypatch, failures):
+    """`from pykrx import stock`이 failures 예외를 차례로 던진 뒤 성공하게 한다."""
+    import builtins
+
+    real_import = builtins.__import__
+    calls = []
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "pykrx" and fromlist and "stock" in fromlist:
+            calls.append(1)
+            if len(calls) <= len(failures):
+                raise failures[len(calls) - 1]
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    return calls
+
+
+def test_KRX_로그인_시간초과는_기다렸다가_다시_import한다(monkeypatch):
+    import requests
+
+    sleeps = []
+    monkeypatch.setattr(collect_kospi.time, "sleep", sleeps.append)
+    calls = _fake_pykrx_import(
+        monkeypatch,
+        [requests.exceptions.ReadTimeout("read timed out"), requests.exceptions.ConnectionError("reset")],
+    )
+
+    collect_kospi._import_pykrx_with_login()
+
+    assert len(calls) == 3
+    assert sleeps == [30, 60]
+
+
+def test_KRX_로그인_시간초과가_계속되면_최대_횟수_후_예외(monkeypatch):
+    import requests
+
+    sleeps = []
+    monkeypatch.setattr(collect_kospi.time, "sleep", sleeps.append)
+    calls = _fake_pykrx_import(
+        monkeypatch, [requests.exceptions.ReadTimeout("read timed out")] * 5,
+    )
+
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        collect_kospi._import_pykrx_with_login()
+    assert len(calls) == collect_kospi.KRX_IMPORT_ATTEMPTS
+    assert len(sleeps) == collect_kospi.KRX_IMPORT_ATTEMPTS - 1
+
+
+def test_KRX_네트워크_예외가_아니면_재시도하지_않는다(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(collect_kospi.time, "sleep", sleeps.append)
+    calls = _fake_pykrx_import(monkeypatch, [ValueError("bad json")])
+
+    with pytest.raises(ValueError):
+        collect_kospi._import_pykrx_with_login()
+    assert len(calls) == 1
+    assert sleeps == []

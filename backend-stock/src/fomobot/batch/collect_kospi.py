@@ -76,6 +76,45 @@ def collection_upper_bound(target_date: date | None = None) -> date:
     return min(target_date, kst_yesterday) if target_date else kst_yesterday
 
 
+# KRX 서버 응답 지연(접속·읽기 시간 초과)으로 pykrx import 시점 로그인이 예외로 끝났을 때의
+# 총 시도 횟수와 시도 사이 대기(초). 2026-12-12 10:03 KST 실행이 KRX 로그인 요청의 15초 읽기
+# 시간 초과(ReadTimeout) 한 번으로 크래시했다(Sentry PYTHON-3Z).
+KRX_IMPORT_ATTEMPTS = 3
+KRX_IMPORT_RETRY_WAIT_SEC = (30, 60)
+
+
+def _import_pykrx_with_login() -> None:
+    """
+    pykrx를 import한다(첫 import 시점에 pykrx가 KRX 로그인을 1회 수행).
+
+    KRX가 응답하지 않아 로그인 요청이 네트워크 예외(시간 초과·연결 오류)로 끝나면
+    잠시 기다렸다가 다시 import한다. import가 예외로 끝나면 파이썬이 실패한 모듈
+    (pykrx.website.comm.webio와 그 상위 패키지)을 sys.modules에서 빼므로, 다시 import하면
+    로그인도 다시 실행된다.
+
+    재시도는 네트워크 예외일 때만 한다. 응답을 받고 실패한 경우(비밀번호 만료 CD010,
+    자격 증명 오류)는 pykrx가 예외 없이 세션 None으로 끝나므로 여기서 재시도하지 않고
+    _ensure_krx_auth가 바로 중단한다 — 틀린 비밀번호로 반복 로그인하면 계정이 잠긴다
+    (2026-10-20). 시간 초과는 응답을 못 받은 경우라 잠금 횟수와 성격이 다르지만, 그래도
+    실행당 최대 KRX_IMPORT_ATTEMPTS회로 제한한다.
+    """
+    import requests
+
+    for attempt in range(1, KRX_IMPORT_ATTEMPTS + 1):
+        try:
+            from pykrx import stock  # noqa: F401
+            return
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+            if attempt == KRX_IMPORT_ATTEMPTS:
+                raise
+            wait = KRX_IMPORT_RETRY_WAIT_SEC[min(attempt, len(KRX_IMPORT_RETRY_WAIT_SEC)) - 1]
+            logger.warning(
+                "KRX 로그인 중 네트워크 예외(%s: %s) — %d초 후 재시도 (%d/%d)",
+                type(e).__name__, e, wait, attempt, KRX_IMPORT_ATTEMPTS,
+            )
+            time.sleep(wait)
+
+
 def _ensure_krx_auth() -> None:
     """
     pykrx의 KRX 로그인 성공 여부를 확인하고, 실패면 예외로 배치를 중단한다.
@@ -101,8 +140,8 @@ def _ensure_krx_auth() -> None:
 
     import os
 
+    _import_pykrx_with_login()
     import pykrx.website.comm.auth as krx_auth
-    from pykrx import stock  # noqa: F401 — 첫 import 시점에 pykrx가 로그인을 1회 수행
 
     session = krx_auth._auth_session
     ok = session is not None
