@@ -10,6 +10,7 @@ DB는 쓰지 않는다. DB가 필요한 테스트는 SQLite 메모리 DB를 쓴�
 """
 
 import json
+import os
 from datetime import date
 from pathlib import Path
 
@@ -475,52 +476,27 @@ def test_응답_누락이_의심되면_아무것도_비활성화하지_않는다
     assert _active_tickers(factory()) == set(tickers)
 
 
-def test_KRX_로그인_실패_후에는_같은_프로세스에서_다시_시도하지_않는다(monkeypatch):
-    import os
-
-    if os.getenv("KRX_ID") or os.getenv("KRX_PW"):
-        pytest.skip("실제 KRX 계정이 환경에 있으면 pykrx import가 로그인을 시도하므로 건너뛴다")
+def test_KRX_조회_준비는_로그인하지_않고_계정_환경변수를_지운다(monkeypatch):
+    """2026-12-25 KRX 회원 파기 이후 — pykrx가 KRX_ID/KRX_PW로 로그인을 시도하면 안 된다."""
     import pykrx.website.comm.auth as krx_auth
+    import pykrx.website.comm.webio as krx_webio
 
-    monkeypatch.setattr(collect_kospi, "_krx_login_failed", False)
-    monkeypatch.setattr(krx_auth, "_auth_session", None)
+    monkeypatch.setenv("KRX_ID", "deleted-account")
+    monkeypatch.setenv("KRX_PW", "x")
+    monkeypatch.setattr(krx_auth, "_auth_session", object())
+    monkeypatch.setattr(krx_webio, "_session", object())
 
-    with pytest.raises(RuntimeError, match="KRX 로그인 실패"):
-        collect_kospi._ensure_krx_auth()
-    assert collect_kospi._krx_login_failed is True
+    def no_login(*args, **kwargs):
+        raise AssertionError("KRX 로그인을 시도하면 안 된다")
+    monkeypatch.setattr(krx_auth, "login_krx", no_login)
+    monkeypatch.setattr(krx_auth, "build_krx_session", no_login)
 
-    class Boom:
-        def is_valid(self):
-            raise AssertionError("실패 후에는 세션을 다시 건드리면 안 된다")
+    collect_kospi._ensure_krx_auth()
 
-    monkeypatch.setattr(krx_auth, "_auth_session", Boom())
-    with pytest.raises(RuntimeError, match="이미 실패"):
-        collect_kospi._ensure_krx_auth()
-
-
-def test_KRX_만료된_세션은_refresh를_1회만_시도한다(monkeypatch):
-    import os
-
-    if os.getenv("KRX_ID") or os.getenv("KRX_PW"):
-        pytest.skip("실제 KRX 계정이 환경에 있으면 건너뛴다")
-    import pykrx.website.comm.auth as krx_auth
-
-    calls = []
-
-    class Expired:
-        def is_valid(self):
-            return False
-
-        def refresh(self, login_id, login_pw):
-            calls.append(1)
-            return False
-
-    monkeypatch.setattr(collect_kospi, "_krx_login_failed", False)
-    monkeypatch.setattr(krx_auth, "_auth_session", Expired())
-    for _ in range(3):
-        with pytest.raises(RuntimeError):
-            collect_kospi._ensure_krx_auth()
-    assert calls == [1]
+    assert "KRX_ID" not in os.environ and "KRX_PW" not in os.environ
+    assert krx_auth._auth_session is None
+    assert krx_webio._session is None
+    assert krx_auth.get_auth_session() is None  # 요청마다 비로그인 세션으로 조회
 
 
 # ── 재적재 스크립트의 종목 분류 (scripts/reload_kospi_since_0914.py) ─────────
@@ -631,75 +607,15 @@ def test_휴장일_다음_실행은_마지막_거래일까지만(fake_collector,
     assert fetched == []
 
 
-def test_DB_최신일이_이미_KST_어제면_KRX_로그인_없이_끝난다(fake_collector, monkeypatch):
+def test_DB_최신일이_이미_KST_어제면_KRX_조회_없이_끝난다(fake_collector, monkeypatch):
     factory, fetched = fake_collector
     monkeypatch.setattr(collect_kospi, "_utc_now", lambda: _utc(2026, 8, 18, 1, 0))  # KST 8/18 10:00
     collect_kospi.run_kospi_collection()                                            # D1, D2 수집
     monkeypatch.setattr(collect_kospi, "_utc_now", lambda: _utc(2026, 8, 15, 1, 0))  # KST 8/15 → 상한 8/14 = DB 최신일
 
     def no_login():
-        raise AssertionError("DB 최신일이 상한과 같으면 KRX 로그인을 하면 안 된다")
+        raise AssertionError("DB 최신일이 상한과 같으면 KRX를 조회하면 안 된다")
     monkeypatch.setattr(collect_kospi, "_ensure_krx_auth", no_login)
     fetched.clear()
     assert collect_kospi.run_kospi_collection() == []
     assert fetched == []
-
-
-def _fake_pykrx_import(monkeypatch, failures):
-    """`from pykrx import stock`이 failures 예외를 차례로 던진 뒤 성공하게 한다."""
-    import builtins
-
-    real_import = builtins.__import__
-    calls = []
-
-    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
-        if name == "pykrx" and fromlist and "stock" in fromlist:
-            calls.append(1)
-            if len(calls) <= len(failures):
-                raise failures[len(calls) - 1]
-        return real_import(name, globals, locals, fromlist, level)
-
-    monkeypatch.setattr(builtins, "__import__", fake_import)
-    return calls
-
-
-def test_KRX_로그인_시간초과는_기다렸다가_다시_import한다(monkeypatch):
-    import requests
-
-    sleeps = []
-    monkeypatch.setattr(collect_kospi.time, "sleep", sleeps.append)
-    calls = _fake_pykrx_import(
-        monkeypatch,
-        [requests.exceptions.ReadTimeout("read timed out"), requests.exceptions.ConnectionError("reset")],
-    )
-
-    collect_kospi._import_pykrx_with_login()
-
-    assert len(calls) == 3
-    assert sleeps == [30, 60]
-
-
-def test_KRX_로그인_시간초과가_계속되면_최대_횟수_후_예외(monkeypatch):
-    import requests
-
-    sleeps = []
-    monkeypatch.setattr(collect_kospi.time, "sleep", sleeps.append)
-    calls = _fake_pykrx_import(
-        monkeypatch, [requests.exceptions.ReadTimeout("read timed out")] * 5,
-    )
-
-    with pytest.raises(requests.exceptions.ReadTimeout):
-        collect_kospi._import_pykrx_with_login()
-    assert len(calls) == collect_kospi.KRX_IMPORT_ATTEMPTS
-    assert len(sleeps) == collect_kospi.KRX_IMPORT_ATTEMPTS - 1
-
-
-def test_KRX_네트워크_예외가_아니면_재시도하지_않는다(monkeypatch):
-    sleeps = []
-    monkeypatch.setattr(collect_kospi.time, "sleep", sleeps.append)
-    calls = _fake_pykrx_import(monkeypatch, [ValueError("bad json")])
-
-    with pytest.raises(ValueError):
-        collect_kospi._import_pykrx_with_login()
-    assert len(calls) == 1
-    assert sleeps == []

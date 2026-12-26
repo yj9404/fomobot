@@ -2,7 +2,7 @@
 KOSPI 가격 데이터 수집 배치.
 
 - 데이터 소스: KRX 정보데이터시스템 전종목 시세(MDCSTAT01501)를 거래일마다 1회 호출.
-  KRX 로그인 필요(_ensure_krx_auth). 거래일 달력은 KOSPI 지수 일봉(KRX) 날짜.
+  2026-12-25부터 로그인 없이 조회(_ensure_krx_auth → krx_anon). 거래일 달력은 KOSPI 지수 일봉(KRX) 날짜.
 - 저장값:     시가·고가·저가·종가·거래량·시가총액 모두 KRX 원값. close_adj에는 수집일의
   원 종가를 넣는다 — 최신일은 소급 보정의 기준점이라 원값 = 수정값이다.
 - 소급 보정:  거래일마다 kospi_price_adjust가 KRX 기준가(종가 − 전일대비)로 분할·병합·
@@ -52,9 +52,6 @@ INDEX_CODE = "KOSPI"
 # KOSPI 지수 티커 (pykrx)
 KOSPI_INDEX_TICKER = "1001"
 
-# KRX 로그인이 이 프로세스에서 한 번이라도 실패했는지 — _ensure_krx_auth 참고
-_krx_login_failed = False
-
 KST = ZoneInfo("Asia/Seoul")
 
 
@@ -76,83 +73,19 @@ def collection_upper_bound(target_date: date | None = None) -> date:
     return min(target_date, kst_yesterday) if target_date else kst_yesterday
 
 
-# KRX 서버 응답 지연(접속·읽기 시간 초과)으로 pykrx import 시점 로그인이 예외로 끝났을 때의
-# 총 시도 횟수와 시도 사이 대기(초). 2026-12-12 10:03 KST 실행이 KRX 로그인 요청의 15초 읽기
-# 시간 초과(ReadTimeout) 한 번으로 크래시했다(Sentry PYTHON-3Z).
-KRX_IMPORT_ATTEMPTS = 3
-KRX_IMPORT_RETRY_WAIT_SEC = (30, 60)
-
-
-def _import_pykrx_with_login() -> None:
-    """
-    pykrx를 import한다(첫 import 시점에 pykrx가 KRX 로그인을 1회 수행).
-
-    KRX가 응답하지 않아 로그인 요청이 네트워크 예외(시간 초과·연결 오류)로 끝나면
-    잠시 기다렸다가 다시 import한다. import가 예외로 끝나면 파이썬이 실패한 모듈
-    (pykrx.website.comm.webio와 그 상위 패키지)을 sys.modules에서 빼므로, 다시 import하면
-    로그인도 다시 실행된다.
-
-    재시도는 네트워크 예외일 때만 한다. 응답을 받고 실패한 경우(비밀번호 만료 CD010,
-    자격 증명 오류)는 pykrx가 예외 없이 세션 None으로 끝나므로 여기서 재시도하지 않고
-    _ensure_krx_auth가 바로 중단한다 — 틀린 비밀번호로 반복 로그인하면 계정이 잠긴다
-    (2026-10-20). 시간 초과는 응답을 못 받은 경우라 잠금 횟수와 성격이 다르지만, 그래도
-    실행당 최대 KRX_IMPORT_ATTEMPTS회로 제한한다.
-    """
-    import requests
-
-    for attempt in range(1, KRX_IMPORT_ATTEMPTS + 1):
-        try:
-            from pykrx import stock  # noqa: F401
-            return
-        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
-            if attempt == KRX_IMPORT_ATTEMPTS:
-                raise
-            wait = KRX_IMPORT_RETRY_WAIT_SEC[min(attempt, len(KRX_IMPORT_RETRY_WAIT_SEC)) - 1]
-            logger.warning(
-                "KRX 로그인 중 네트워크 예외(%s: %s) — %d초 후 재시도 (%d/%d)",
-                type(e).__name__, e, wait, attempt, KRX_IMPORT_ATTEMPTS,
-            )
-            time.sleep(wait)
-
-
 def _ensure_krx_auth() -> None:
     """
-    pykrx의 KRX 로그인 성공 여부를 확인하고, 실패면 예외로 배치를 중단한다.
+    KRX 조회 준비 — 로그인하지 않는다.
 
-    pykrx는 로그인 실패(비밀번호 만료 CD010, 자격 증명 오류 등)를 print()로만
-    알리고 비인증 상태로 계속 진행한다. 이 경우 조회가 빈 결과로 끝나 배치가
-    '정상 완료'처럼 보이고 Sentry에도 아무것도 가지 않으므로 여기서 명시적으로 막는다.
-    또한 세션이 None이면 pykrx가 매 요청마다 재로그인을 시도하므로, 계정 잠금을
-    피하기 위해서도 조기 중단이 필요하다.
-
-    로그인 시도는 실행당 최대 1회여야 한다(2026-10-20 로그인 횟수 초과로 계정이 잠겼다).
-    - get_auth_session()은 세션이 없으면 그 자리에서 다시 로그인하므로 쓰지 않고,
-      pykrx 내부 변수로 import 시점 로그인 결과만 확인한다.
-    - 상주 프로세스(ENABLE_SCHEDULER의 APScheduler)에서는 import가 한 번뿐이라 다음 날엔
-      세션이 만료돼 있다. 그때는 여기서 refresh를 1회만 시도한다. 수집은 수 초 안에 끝나므로
-      실행 도중 만료(pykrx의 요청별 자동 재로그인)에 걸리지 않는다.
-    - 한 번이라도 실패하면 _krx_login_failed를 세워, 같은 프로세스에서는 프로세스가 다시
-      뜰 때까지 로그인을 더 시도하지 않는다. Railway cron은 실행마다 새 프로세스라 영향 없음.
+    2026-12-25부터 KRX 통계 화면이 로그인 없이 조회되고, 구매 이력 없는 회원 정보가
+    파기돼 포모봇 계정도 없어졌다(그날 이후 로그인 실패로 수집 중단). pykrx가 로그인을
+    시도하지 않도록 환경을 정리한 뒤 pykrx를 import한다 — fomobot.batch.krx_anon 참고.
+    로그인을 시도하지 않으므로 계정 잠금·로그인 재시도 처리도 더는 필요 없다.
     """
-    global _krx_login_failed
-    if _krx_login_failed:
-        raise RuntimeError("KRX 로그인이 이 프로세스에서 이미 실패함 — 재시도하지 않음(계정 잠금 방지)")
+    from fomobot.batch.krx_anon import use_krx_without_login
 
-    import os
-
-    _import_pykrx_with_login()
-    import pykrx.website.comm.auth as krx_auth
-
-    session = krx_auth._auth_session
-    ok = session is not None
-    if ok and not session.is_valid():
-        ok = session.refresh(os.getenv("KRX_ID", ""), os.getenv("KRX_PW", ""))
-    if not ok:
-        _krx_login_failed = True
-        raise RuntimeError(
-            "KRX 로그인 실패 — KRX_ID/KRX_PW 확인 또는 krx.co.kr 비밀번호 변경 필요 "
-            "(상세 원인은 직전 pykrx stdout 로그 참고). 재시도하지 않음(계정 잠금 방지)"
-        )
+    use_krx_without_login()
+    from pykrx import stock  # noqa: F401
 
 
 @retry(

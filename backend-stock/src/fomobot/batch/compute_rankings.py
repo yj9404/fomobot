@@ -80,6 +80,9 @@ def _fetch_name_map(market: str, tickers: list[str]) -> dict[str, str]:
     name_map: dict[str, str] = {}
     if market == "kospi":
         try:
+            from fomobot.batch.krx_anon import use_krx_without_login
+
+            use_krx_without_login()  # 2026-12-25부터 KRX는 로그인 없이 조회
             from pykrx import stock as krx
             for ticker in tickers:
                 try:
